@@ -1,4 +1,5 @@
 import customtkinter
+import sqlite3
 import sys
 import os
 from pathlib import Path
@@ -23,11 +24,10 @@ class App(customtkinter.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.title("IMStat")
-        self.center_window(900, 950)
+        self.center_window(1100, 1450)
         self.set_taskbar_icon()    
         
         # fonts
-        
         self.title_font = customtkinter.CTkFont(size=26, weight="bold")
         self.value_font = customtkinter.CTkFont(size=20, weight="bold", slant="italic")
         self.auto_font = customtkinter.CTkFont(size=14, slant="italic")
@@ -97,16 +97,22 @@ class App(customtkinter.CTk):
         return db.get_roster()
     
     def add_player(self, name, height, grade):
-        return db.add_player(name, height, grade)
+        """Returns the new player's id, or None if the database couldn't save them."""
+        try:
+            return db.add_player(name=name, height=height, grade=grade)
+        except sqlite3.Error as e:
+            print(f"couldn't add player: {e}")
+            return None
     
     def remove_player_from_roster(self, player_id):
-        return db.remove_player_from_roster(player_id=player_id)
+        """Returns True if the player was removed, False if not (e.g. they have saved game stats)."""
+        try:
+            return db.remove_player_from_roster(player_id=player_id)
+        except sqlite3.Error as e:
+            print(f"couldn't remove player: {e}")
+            return False
     
     def on_close(self):
-        players = self.get_all_players()
-        if players:
-            for player in players:
-                self.remove_player_from_roster(player['player_id'])
         self.destroy()
         
 if __name__ == "__main__":

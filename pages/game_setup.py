@@ -2,6 +2,7 @@ import customtkinter
 from pathlib import Path
 from PIL import Image
 import os
+from tkinter import messagebox
 from typing import TYPE_CHECKING
 import random
 
@@ -12,7 +13,7 @@ if TYPE_CHECKING:
 
 PROJ_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = PROJ_DIR / "assets"
-ROW_COLS = {1: 90, 2: 80, 3: 90}     # column: min width in px (tune to taste)
+ROW_COLS = {1: 90, 2: 80, 3: 90, 4: 110}     # column: min width in px (tune to taste)
 HEIGHTS = {f"{i // 12}'{i % 12}\"": i for i in range(5 * 12, 7 * 12 + 1)}   # label -> inches, 5'0" to 7'0"
 CLASSES = {"Freshman": "FR", "Sophomore": "SO", "Junior": "JR", "Senior": "SR"}   # label -> DB grade
 
@@ -34,24 +35,31 @@ class AddPlayerDialog(customtkinter.CTkToplevel):
         self.transient(parent.winfo_toplevel())   # stay on top of the main window, no separate taskbar entry
         self.after(100, self.grab_set)            
         self.build_form()
-        self.save()
+        self.grid_columnconfigure(0, weight=1)
         
     def build_form(self):
         main_section = customtkinter.CTkFrame(master=self, fg_color="transparent")
         main_section.grid(row=0, column=0, sticky="nsew", padx=20, pady=20)
+        main_section.columnconfigure(0, weight=1)
+        main_section.rowconfigure((0, 1, 2, 3, 4), weight=1)
         
+        # empty until save() has an error to show
+        self.error_label = customtkinter.CTkLabel(main_section, text="", text_color="red", font=self.app.auto_font)
+        self.error_label.grid(row=0, column=0, padx=20, sticky="ew")
+
         name_group = customtkinter.CTkFrame(main_section, fg_color="transparent")
-        name_group.grid(row=1, column=0, padx=20, sticky="ew")
+        name_group.grid(row=1, column=0, padx=20, pady=(12, 0), sticky="ew")
         name_group.grid_columnconfigure(0, weight=0)
         name_group.grid_columnconfigure(1, weight=1)
 
-        customtkinter.CTkLabel(name_group, text="Name ", font=self.app.value_font).grid(
-            row=0, column=0, sticky="w")
+        self.name_title = customtkinter.CTkLabel(name_group, text_color_disabled="red", text="Name ", font=self.app.value_font)
+        self.name_title.grid(row=0, column=0, sticky="w")
 
-        customtkinter.CTkLabel(name_group, text="(Name of new player)", font=self.app.auto_font).grid(row=0, column=1, padx=0, sticky="w")
+        self.name_subtitle = customtkinter.CTkLabel(name_group, text="(Name of new player)", font=self.app.auto_font)
+        self.name_subtitle.grid(row=0, column=1, padx=0, sticky="w")
 
 
-        self.name_entry = customtkinter.CTkEntry(name_group, font=self.app.value_font, placeholder_text=self.get_random_name(), placeholder_text_color="grey")
+        self.name_entry = customtkinter.CTkEntry(name_group, font=self.app.value_font, placeholder_text=random.choice(PLACEHOLDER_NAMES), placeholder_text_color="grey")
         self.name_entry.grid(row=1, column=0, pady=(4, 0), sticky="ew", columnspan=2)
 
         # --- height group ---
@@ -94,12 +102,27 @@ class AddPlayerDialog(customtkinter.CTkToplevel):
 
 
         self.save_player_button = customtkinter.CTkButton(master=main_section, font=self.app.value_font, text="Save!", command=lambda: self.save())
-        self.save_player_button.grid(row=4, column=0, padx=10, pady=(0, 20))
+        self.save_player_button.grid(row=4, column=0, padx=10, pady=40)
         
-    def save(self): ...
-    
-    def get_random_name(self):
-        return PLACEHOLDER_NAMES[random.randint(0, len(PLACEHOLDER_NAMES) - 1)]
+    def save(self):
+        name = self.name_entry.get()
+        self.error_label.configure(text="")     # clear the error from the last try
+        
+        if name == "":
+            self.error_label.configure(text="Please enter a name!")
+            return
+            
+        new_player = self.app.add_player(
+            name=self.name_entry.get(),
+            grade=class_to_grade(self.class_entry.get()),
+            height=HEIGHTS[self.height_entry.get()]
+        )
+        if new_player is None:
+            self.error_label.configure(text="Player couldn't be added, please try again.")
+            return
+
+        self.on_saved()
+        self.destroy()
 
 class GameSetupPage(customtkinter.CTkFrame):
     def __init__(self, parent, app: "App"):
@@ -186,7 +209,6 @@ class GameSetupPage(customtkinter.CTkFrame):
         for w in self.player_cards_frame.winfo_children(): w.destroy()
         
         self.playing_checkboxes = {}
-        self.app.add_player("John", (5 * 12) + 11, "FR")
         
         header = customtkinter.CTkFrame(master=self.player_cards_frame, border_width=4, border_color="black")
         header.grid(row=0, column=1, sticky="ew", pady=(0, 8), padx=10)
@@ -225,12 +247,28 @@ class GameSetupPage(customtkinter.CTkFrame):
                                             command=lambda pid=pid: self.toggle_starter(pid))
         checkbox.grid(row=0, column=3, padx=(0, 15), pady=10)
         self.playing_checkboxes[pid] = checkbox
+
+        remove_button = customtkinter.CTkButton(card, text="Remove", width=80, fg_color="#B3261E", hover_color="#8C1D18",
+                                                command=lambda: self.remove_player_handler(player, card))
+        remove_button.grid(row=0, column=4, padx=(0, 15), pady=10)
         
         self.configure_row_columns(card)
         
         
         return card
         
+
+    def remove_player_handler(self, player, card):
+        if not messagebox.askyesno("Remove player", f"Remove {player['name']} from the roster?", parent=self):
+            return
+
+        if not self.app.remove_player_from_roster(player["player_id"]):
+            messagebox.showerror("Remove player", f"{player['name']} couldn't be removed. Players with saved game stats can't be deleted.", parent=self)
+            return
+
+        # only drop this card, a full refresh would uncheck everyone's PLAY? box
+        del self.playing_checkboxes[player["player_id"]]
+        card.destroy()
 
     def toggle_starter(self, pid):
         if self.playing_checkboxes[pid].get() == 1:
