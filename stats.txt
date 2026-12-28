@@ -50,6 +50,17 @@ Stats tracked per player ....... 8
   points, rebounds, assists, steals,
   blocks, turnovers, fouls, minutes
 
+SPEED  (added December 26, 2026)
+--------------------------------------------------
+Clicking a player on the setup page, 11 playing:
+  Before ....................... ~175 ms per click
+  After ........................ ~3 ms per click
+  Speedup ...................... over 50x
+The realization: a click never needed a reload.
+Every row was being destroyed and rebuilt each
+time. Now rows are built once and a click only
+changes what's different.
+
 FUN FACTS
 --------------------------------------------------
 * 87 placeholder player names, which makes them

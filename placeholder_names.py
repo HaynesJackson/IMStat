@@ -1,4 +1,4 @@
-PLACEHOLDER_NAMES = [
+PLACEHOLDER_NAMES: list[str] = [
     "Linus Torvalds",
     "Steve Jobs",
     "Abraham Lincoln",
