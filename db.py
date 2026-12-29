@@ -8,7 +8,8 @@ DB_PATH: Path = PROJ_DIR / "data" / "imstat.db"
 SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS players (
     player_id     INTEGER PRIMARY KEY,
-    name          TEXT NOT NULL,
+    first_name    TEXT NOT NULL,
+    last_name     TEXT,                                 -- optional, NULL = not given
     height        INTEGER,
     grade         TEXT,
     position      TEXT                                  -- what they usually play, NULL = not set
@@ -45,8 +46,25 @@ CREATE TABLE IF NOT EXISTS player_stats (
     fouls         INTEGER NOT NULL DEFAULT 0,
     minutes       INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (game_id, player_id)                    -- one row per player per game
+    -- the shooting columns are in SHOOTING_COLUMNS, add_shooting_columns() adds them
 );
 """
+
+# m = made, a = attempted. SQLite works out the GENERATED ones itself, so they can't be written to.
+# Percentages are like 45.5, or NULL with no attempts.
+SHOOTING_COLUMNS: dict[str, str] = {
+    "fg2m": "INTEGER NOT NULL DEFAULT 0",
+    "fg2a": "INTEGER NOT NULL DEFAULT 0",
+    "fg3m": "INTEGER NOT NULL DEFAULT 0",
+    "fg3a": "INTEGER NOT NULL DEFAULT 0",
+    "ftm": "INTEGER NOT NULL DEFAULT 0",
+    "fta": "INTEGER NOT NULL DEFAULT 0",
+    "fgm": "INTEGER GENERATED ALWAYS AS (fg2m + fg3m) VIRTUAL",
+    "fga": "INTEGER GENERATED ALWAYS AS (fg2a + fg3a) VIRTUAL",
+    "fg_pct": "REAL GENERATED ALWAYS AS (ROUND(100.0 * (fg2m + fg3m) / (fg2a + fg3a), 1)) VIRTUAL",
+    "fg3_pct": "REAL GENERATED ALWAYS AS (ROUND(100.0 * fg3m / fg3a, 1)) VIRTUAL",
+    "ft_pct": "REAL GENERATED ALWAYS AS (ROUND(100.0 * ftm / fta, 1)) VIRTUAL"
+}
 
 def get_connection() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(exist_ok=True)
@@ -62,6 +80,8 @@ def init_db() -> None:
         add_position_column(conn, "players")
         add_position_column(conn, "player_stats")
         make_jersey_text(conn)
+        split_player_names(conn)
+        add_shooting_columns(conn)
 
     conn.close()
 
@@ -85,6 +105,33 @@ def make_jersey_text(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE player_stats SET jersey_text = CAST(jersey_num AS TEXT)")
         conn.execute("ALTER TABLE player_stats DROP COLUMN jersey_num")
         conn.execute("ALTER TABLE player_stats RENAME COLUMN jersey_text TO jersey_num")
+
+def add_shooting_columns(conn: sqlite3.Connection) -> None:
+    """Add any shooting columns player_stats doesn't have yet, for both new and old databases."""
+    # table_xinfo because table_info leaves out GENERATED columns
+    columns: set[str] = {row["name"] for row in conn.execute("PRAGMA table_xinfo(player_stats)")}
+    for name, definition in SHOOTING_COLUMNS.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE player_stats ADD COLUMN {name} {definition}")
+
+def split_player_names(conn: sqlite3.Connection) -> None:
+    """Databases made when players had one name column need it split, everything after the first space is the last name."""
+    columns: set[str] = {row["name"] for row in conn.execute("PRAGMA table_info(players)")}
+    if "name" in columns:
+        if not conn.in_transaction:    # make_jersey_text() may have already begun one
+            conn.execute("BEGIN")      # all steps or none
+        conn.execute("ALTER TABLE players RENAME COLUMN name TO first_name")
+        conn.execute("ALTER TABLE players ADD COLUMN last_name TEXT")
+        for row in conn.execute("SELECT player_id, first_name FROM players").fetchall():
+            first_name, _, last_name = row["first_name"].strip().partition(" ")
+            conn.execute(
+                "UPDATE players SET first_name = ?, last_name = ? WHERE player_id = ?",
+                (first_name, clean_last_name(last_name), row["player_id"])
+            )
+
+def clean_last_name(last_name: Optional[str]) -> Optional[str]:
+    """A blank last name is saved as NULL."""
+    return (last_name or "").strip() or None
 
 def create_game(
     date: str,
@@ -123,12 +170,12 @@ def finish_game(game_id: int, our_score: int, opp_score: int) -> bool:
     conn.close()
     return cur.rowcount == 1 # true if found game and updated, 0 if no game was found, TODO add handler
 
-def add_player(name: str, height: int, grade: str, position: str) -> int:
+def add_player(first_name: str, last_name: Optional[str], height: int, grade: str, position: str) -> int:
     conn: sqlite3.Connection = get_connection()
     with conn:
         cur: sqlite3.Cursor = conn.execute(
-            "INSERT INTO players (name, height, grade, position) VALUES (?, ?, ?, ?)",
-            [name.strip(), height, grade.strip(), position]
+            "INSERT INTO players (first_name, last_name, height, grade, position) VALUES (?, ?, ?, ?, ?)",
+            [first_name.strip(), clean_last_name(last_name), height, grade.strip(), position]
         )
 
     conn.close()
@@ -139,9 +186,9 @@ def get_roster() -> list[dict[str, Any]]:
     with conn:
         cur: sqlite3.Cursor = conn.execute(
             """
-            SELECT player_id, name, height, grade, position
+            SELECT player_id, first_name, last_name, height, grade, position
             FROM players
-            ORDER BY name COLLATE NOCASE
+            ORDER BY first_name COLLATE NOCASE, last_name COLLATE NOCASE
             """
         )
 
@@ -190,18 +237,19 @@ def get_game_players(game_id: int) -> list[dict[str, Any]]:
     with conn:
         cur: sqlite3.Cursor = conn.execute(
             """
-            SELECT p.player_id, p.name, ps.jersey_num, ps.is_starter, ps.position
+            SELECT p.player_id, p.first_name, p.last_name, ps.jersey_num, ps.is_starter, ps.position
             FROM players AS p JOIN player_stats AS ps ON p.player_id = ps.player_id
             WHERE ps.game_id = ?
-            ORDER BY ps.is_starter DESC, p.name COLLATE NOCASE 
-            """, [game_id] # first 5 return are starters, TODO mark that in UI
+            ORDER BY ps.is_starter DESC, p.first_name COLLATE NOCASE, p.last_name COLLATE NOCASE 
+            """, [game_id] # starters come first (4 or 5 of them), TODO mark that in UI
         )
 
     rows: list[sqlite3.Row] = cur.fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-VALID_STATS: set[str] = {"points", "rebounds", "assists", "steals", "blocks", "turnovers", "fouls", "minutes"}
+VALID_STATS: set[str] = {"points", "rebounds", "assists", "steals", "blocks", "turnovers", "fouls", "minutes",
+                         "fg2m", "fg2a", "fg3m", "fg3a", "ftm", "fta"}
 
 def record_stat(game_id: int, player_id: int, stat: str, amount: int) -> bool:
     if stat not in VALID_STATS:
@@ -222,10 +270,11 @@ def get_box_score(game_id: int) -> list[dict[str, Any]]:
     with conn:
         cur: sqlite3.Cursor = conn.execute(
             """
-            SELECT p.player_id, p.name, ps.jersey_num, ps.points, ps.rebounds, ps.assists, ps.steals, ps.blocks, ps.turnovers, ps.fouls, ps.minutes
+            SELECT p.player_id, p.first_name, p.last_name, ps.jersey_num, ps.points, ps.rebounds, ps.assists, ps.steals, ps.blocks, ps.turnovers, ps.fouls, ps.minutes,
+                   ps.fgm, ps.fga, ps.fg_pct, ps.fg2m, ps.fg2a, ps.fg3m, ps.fg3a, ps.fg3_pct, ps.ftm, ps.fta, ps.ft_pct
             FROM players AS p JOIN player_stats AS ps ON p.player_id = ps.player_id
             WHERE ps.game_id = ?
-            ORDER BY p.name COLLATE NOCASE
+            ORDER BY p.first_name COLLATE NOCASE, p.last_name COLLATE NOCASE
             """, [game_id]
         )
 
@@ -271,13 +320,13 @@ def remove_player_from_roster(player_id: int) -> bool:
     conn.close()
     return cur.rowcount == 1
 
-def rename_player(player_id: int, new_name: str) -> bool:
+def rename_player(player_id: int, first_name: str, last_name: Optional[str] = None) -> bool:
     """Fix a player's name everywhere (typo, nickname, etc.)."""
     conn: sqlite3.Connection = get_connection()
     with conn:
         cur: sqlite3.Cursor = conn.execute(
-            "UPDATE players SET name = ? WHERE player_id = ?",
-            (new_name.strip(), player_id)
+            "UPDATE players SET first_name = ?, last_name = ? WHERE player_id = ?",
+            (first_name.strip(), clean_last_name(last_name), player_id)
         )
 
     conn.close()

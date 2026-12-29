@@ -4,15 +4,28 @@ class Player():
     def __init__(
         self,
         player_id: int,
-        name: str,
+        first_name: str,
         height: int,
         grade: str,
-        position: Optional[str] = None
+        position: Optional[str] = None,
+        last_name: Optional[str] = None
     ) -> None:
         self.player_id: int = player_id
-        self.name: str = name
+        self.first_name: str = first_name
+        self.last_name: Optional[str] = last_name  # None = not given
         self.height: int = height                  # inches
         self.grade: str = grade
         self.position: Optional[str] = position    # what they usually play, None = not set. NOT the slot they start in
         self.jersey: str = ""                      # tonight's number, isn't saved with the player
         self.is_starter: bool = False
+
+    @property
+    def full_name(self) -> str:
+        """First and last name, or just the first if they have no last name."""
+        return f"{self.first_name} {self.last_name}" if self.last_name else self.first_name
+
+    @property
+    def short_name(self) -> str:
+        """First initial and last name like S.Curry, or just the first name if they have no last name."""
+        return f"{self.first_name[0]}.{self.last_name}" if self.last_name else self.first_name
+

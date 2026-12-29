@@ -3,13 +3,16 @@ from PIL import Image
 from pathlib import Path
 import os
 import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app import App
 
 PROJ_DIR: Path = Path(__file__).resolve().parent.parent
 ASSETS_DIR: Path = PROJ_DIR / "assets"
+
+DATE_SUBTITLE: str = "(Date of game; automatic by default)"
+OPPONENT_SUBTITLE: str = "(Name of the other team)"
 
 class WelcomePage(customtkinter.CTkFrame):
     def __init__(self, parent: customtkinter.CTkFrame, app: "App") -> None:
@@ -77,21 +80,31 @@ class WelcomePage(customtkinter.CTkFrame):
         self.create_load_game_option(options)
     
     def new_game_handler (self) -> None:
-        problems: list[str] = []
+        date_error: str = ""
+        opponent_error: str = ""
         date: str = self.date_entry.get().strip()
         opponent_name: str = self.opponent_name_entry.get().strip()
 
         try:
             date = datetime.date.fromisoformat(date).isoformat()    # always saved as YYYY-MM-DD
         except ValueError:
-            problems.append("Date must be a real date like 2027-01-31!")
+            date_error = "Date must be a real date in format YYYY-MM-DD (2005-09-13)!"
 
         if opponent_name == "":
-            problems.append("Please enter the opponent's team name!")
+            opponent_error = "Please enter a team name!"
 
-        self.error_label.configure(text="\n".join(problems))
-        if not problems:
+        self.update_subtitle(self.date_subtitle, DATE_SUBTITLE, date_error)
+        self.update_subtitle(self.opponent_subtitle, OPPONENT_SUBTITLE, opponent_error)
+        if not date_error and not opponent_error:
             self.app.init_game(date, opponent_name)
+
+    def update_subtitle(self, subtitle: customtkinter.CTkLabel, normal_text: str, error: str) -> None:
+        """Show the error in place of the subtitle, or the normal subtitle if there's no error."""
+        if error:
+            subtitle.configure(text=error, text_color="red", font=self.app.error_font)
+        else:
+            text_color: Any = customtkinter.ThemeManager.theme["CTkLabel"]["text_color"]
+            subtitle.configure(text=normal_text, text_color=text_color, font=self.app.auto_font)
 
     def load_game_handler(self, master: customtkinter.CTkFrame) -> None:
         load_game_window: customtkinter.CTkToplevel = customtkinter.CTkToplevel(
@@ -125,16 +138,7 @@ class WelcomePage(customtkinter.CTkFrame):
             text="Go!",
             command=lambda: self.new_game_handler()
         )
-        self.new_game_button.grid(row=3, column=0, padx=10, pady=(0, 20))
-
-        # empty until new_game_handler() has an error to show
-        self.error_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
-            master=self.new_game_option_frame,
-            text="",
-            text_color="red",
-            font=self.app.auto_font
-        )
-        self.error_label.grid(row=2, column=0, padx=10, pady=(0, 10))
+        self.new_game_button.grid(row=2, column=0, padx=10, pady=(0, 20))
 
     def create_load_game_option(self, master: customtkinter.CTkFrame) -> None:
         self.load_game_option_frame: customtkinter.CTkFrame = customtkinter.CTkFrame(
@@ -174,11 +178,13 @@ class WelcomePage(customtkinter.CTkFrame):
             font=self.app.value_font
         ).grid(row=0, column=0, sticky="w")
 
-        customtkinter.CTkLabel(
+        # new_game_handler() swaps this for an error message if the date is bad
+        self.date_subtitle: customtkinter.CTkLabel = customtkinter.CTkLabel(
             date_group,
-            text="(Date of game; automatic by default)",
+            text=DATE_SUBTITLE,
             font=self.app.auto_font
-        ).grid(row=0, column=1, padx=0, sticky="w")
+        )
+        self.date_subtitle.grid(row=0, column=1, padx=0, sticky="w")
 
         self.date_entry: customtkinter.CTkEntry = customtkinter.CTkEntry(
             date_group,
@@ -224,7 +230,14 @@ class WelcomePage(customtkinter.CTkFrame):
             text="Opponent Team Name ",
             font=self.app.value_font
         ).grid(row=0, column=0, padx=0, sticky="w")
-        
+
+        self.opponent_subtitle: customtkinter.CTkLabel = customtkinter.CTkLabel(
+            opponent_group,
+            text=OPPONENT_SUBTITLE,
+            font=self.app.auto_font
+        )
+        self.opponent_subtitle.grid(row=0, column=1, padx=0, sticky="w")
+
         self.opponent_name_entry: customtkinter.CTkEntry = customtkinter.CTkEntry(
             opponent_group,
             font=self.app.value_font

@@ -10,12 +10,14 @@ from typing import Optional
 
 from pages.welcome import WelcomePage
 from pages.game_setup import GameSetupPage
-from game import Game
+from pages.live_game import LiveGamePage
+from game import Game, POSITIONS
 from player import Player
 import db
 
 PROJ_DIR: Path = Path(__file__).resolve().parent 
 ASSETS_DIR: Path = PROJ_DIR / "assets"
+DEBUG_LIVE_GAME: bool = False    # TEMP: skip setup and open on the live game page with a fake starting five
 
 class App(customtkinter.CTk):
     def __init__(self) -> None:
@@ -29,6 +31,9 @@ class App(customtkinter.CTk):
         self.set_taskbar_icon()    
         
         # fonts
+        customtkinter.FontManager.load_font(str(ASSETS_DIR / "DSEG7Classic-Bold.ttf"))
+        
+        self.scoreboard_font = customtkinter.CTkFont(family="DSEG7 Classic", size=48)
         self.title_font: customtkinter.CTkFont = customtkinter.CTkFont(
             size=26,
             weight="bold"
@@ -42,6 +47,7 @@ class App(customtkinter.CTk):
             size=14,
             slant="italic"
         )
+        self.error_font: customtkinter.CTkFont = customtkinter.CTkFont(size=14)
         self.player_name_font: customtkinter.CTkFont = customtkinter.CTkFont(
             size=22,
             weight="bold"
@@ -58,15 +64,51 @@ class App(customtkinter.CTk):
         self.current_game: Optional[Game] = None
         self.last_game_id: int = 0 # change to store it in the DB, but for now start at 1
 
-        self.pages: dict[str, WelcomePage | GameSetupPage] = {
+        self.pages: dict[str, WelcomePage | GameSetupPage | LiveGamePage] = {
             "welcomepage" : WelcomePage(self.container, self),
-            "game_setup" : GameSetupPage(self.container, self)
+            "game_setup" : GameSetupPage(self.container, self),
+            "live_game" : LiveGamePage(self.container, self)
         }
+
+        self.current_page: Optional[customtkinter.CTkFrame] = None    # set by show_page()
 
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
 
-        self.show_page("welcomepage")
+        if DEBUG_LIVE_GAME:
+            self.start_debug_game()
+        else:
+            self.show_page("welcomepage")
+
+    def start_debug_game(self) -> None:
+        """TEMP: fake game with a full starting five. Nothing is saved to the database."""
+        game: Game = Game(
+            date="2027-01-01",
+            game_id=-1,    # not a real row
+            opponent_name="Debug Opponent",
+            season="Winter 2027",
+            game_type="regular"
+        )
+        names: list[tuple[str, str]] = [
+            ("Steph", "Hurry"), ("Kobe", "Beef"), ("LeBrick", "James"), ("Tim", "Dunkin' Donuts"), ("Shaquille", "O'Meal")
+        ]
+        for i, (slot, (first_name, last_name)) in enumerate(zip(POSITIONS, names), start=1):
+            player: Player = Player(
+                player_id=-i,
+                first_name=first_name,
+                last_name=last_name,
+                height=70 + 2 * i,
+                grade="Junior",
+                position=slot
+            )
+            player.jersey = str(i)
+            player.is_starter = True
+            game.add_player(player)
+            game.place_starter(slot, player)
+
+        game.start()
+        self.current_game = game
+        self.show_page("live_game")
 
     def set_taskbar_icon(self) -> None:
         png_path: str = os.path.join(ASSETS_DIR, "taskbar_icon.png")
@@ -98,11 +140,15 @@ class App(customtkinter.CTk):
         self.geometry(f"{width}x{height}+{x}+{y}")
 
     def show_page(self, name: str) -> None:
-        page: WelcomePage | GameSetupPage = self.pages[name]
+        if hasattr(self.current_page, "on_hide"):   # only pages that define it
+            self.current_page.on_hide()
+
+        page: WelcomePage | GameSetupPage | LiveGamePage = self.pages[name]
         if hasattr(page, "on_show"):   # only pages that define it
             page.on_show()
 
         page.tkraise()
+        self.current_page = page
 
     def init_game(
         self,
@@ -129,10 +175,23 @@ class App(customtkinter.CTk):
     def get_all_players(self) -> list[Player]:
         return [Player(**row) for row in db.get_roster()]
     
-    def add_player(self, name: str, height: int, grade: str, position: str) -> Optional[int]:
+    def add_player(
+        self,
+        first_name: str,
+        last_name: Optional[str],
+        height: int,
+        grade: str,
+        position: str
+    ) -> Optional[int]:
         """Returns the new player's id, or None if the database couldn't save them."""
         try:
-            return db.add_player(name=name, height=height, grade=grade, position=position)
+            return db.add_player(
+                first_name=first_name,
+                last_name=last_name,
+                height=height,
+                grade=grade,
+                position=position
+            )
         except sqlite3.Error as e:
             print(f"couldn't add player: {e}")
             return None
@@ -158,8 +217,10 @@ class App(customtkinter.CTk):
             print(f"couldn't start game: {e}")
             return False
 
-        game.started = True
+        game.start()
+        
         # show live game page
+        self.show_page("live_game")
         return True
 
     def discard_unstarted_game(self) -> None:

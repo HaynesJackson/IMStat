@@ -6,7 +6,7 @@ from tkinter import messagebox
 from typing import TYPE_CHECKING, Any, Callable, Optional
 import random
 
-from game import POSITIONS
+from game import MIN_STARTERS, POSITIONS
 from placeholder_names import PLACEHOLDER_NAMES
 
 if TYPE_CHECKING:
@@ -23,6 +23,8 @@ HEIGHTS: dict[str, int] = {f"{i // 12}'{i % 12}\"": i for i in range(5 * 12, 7 *
 CLASSES: dict[str, str] = {"Freshman": "FR", "Sophomore": "SO", "Junior": "JR", "Senior": "SR"}   # label -> DB grade
 MISSING_COLOR: str = "red"          # jersey box is empty
 NOT_NUMBER_COLOR: str = "orange"    # jersey box has something that isn't a number
+SHORT_HANDED_COLOR: str = "#C77700"    # start button when a slot is still empty
+PICK_STARTERS_TEXT: str = f"Pick {MIN_STARTERS} or {len(POSITIONS)} starters!"
 
 
 def jersey_error_color(player: "Player") -> Optional[str]:
@@ -53,7 +55,7 @@ class AddPlayerDialog(customtkinter.CTkToplevel):
     ) -> None:
         super().__init__(parent)
         self.app: "App" = app
-        self.geometry("400x640")
+        self.geometry("400x720")
         self.on_saved: Callable[[], None] = on_saved        # what to call after a successful save
         self.title("Add player")
         self.transient(parent.winfo_toplevel())   # stay on top of the main window, no separate taskbar entry
@@ -88,28 +90,48 @@ class AddPlayerDialog(customtkinter.CTkToplevel):
         name_group.grid_columnconfigure(0, weight=0)
         name_group.grid_columnconfigure(1, weight=1)
 
-        self.name_title: customtkinter.CTkLabel = customtkinter.CTkLabel(
+        # placeholders are the two halves of one joke name
+        first_placeholder, _, last_placeholder = random.choice(PLACEHOLDER_NAMES).partition(" ")
+
+        customtkinter.CTkLabel(
             name_group,
-            text_color_disabled="red",
-            text="Name ",
+            text="First Name ",
             font=self.app.value_font
-        )
-        self.name_title.grid(row=0, column=0, sticky="w")
+        ).grid(row=0, column=0, sticky="w")
 
-        self.name_subtitle: customtkinter.CTkLabel = customtkinter.CTkLabel(
+        customtkinter.CTkLabel(
             name_group,
-            text="(Name of new player)",
+            text="(Required)",
             font=self.app.auto_font
-        )
-        self.name_subtitle.grid(row=0, column=1, padx=0, sticky="w")
+        ).grid(row=0, column=1, padx=0, sticky="w")
 
-        self.name_entry: customtkinter.CTkEntry = customtkinter.CTkEntry(
+        self.first_name_entry: customtkinter.CTkEntry = customtkinter.CTkEntry(
             name_group,
             font=self.app.player_other_font,
-            placeholder_text=random.choice(PLACEHOLDER_NAMES),
+            placeholder_text=first_placeholder,
             placeholder_text_color="grey"
         )
-        self.name_entry.grid(row=1, column=0, pady=(4, 0), sticky="ew", columnspan=2)
+        self.first_name_entry.grid(row=1, column=0, pady=(4, 0), sticky="ew", columnspan=2)
+
+        customtkinter.CTkLabel(
+            name_group,
+            text="Last Name ",
+            font=self.app.value_font
+        ).grid(row=2, column=0, pady=(12, 0), sticky="w")
+
+        customtkinter.CTkLabel(
+            name_group,
+            text="(Optional)",
+            font=self.app.auto_font
+        ).grid(row=2, column=1, padx=0, pady=(12, 0), sticky="w")
+
+        self.last_name_entry: customtkinter.CTkEntry = customtkinter.CTkEntry(
+            name_group,
+            font=self.app.player_other_font,
+            placeholder_text=last_placeholder,
+            placeholder_text_color="grey"
+        )
+        self.last_name_entry.grid(row=3, column=0, pady=(4, 0), sticky="ew", columnspan=2)
 
         # --- height group ---
         height_group: customtkinter.CTkFrame = customtkinter.CTkFrame(
@@ -207,15 +229,17 @@ class AddPlayerDialog(customtkinter.CTkToplevel):
         self.save_player_button.grid(row=5, column=0, padx=10, pady=40)
         
     def save(self) -> None:
-        name: str = self.name_entry.get().strip()
+        first_name: str = self.first_name_entry.get().strip()
+        last_name: str = self.last_name_entry.get().strip()
         self.error_label.configure(text="")     # clear the error from the last try
         
-        if name == "":
-            self.error_label.configure(text="Please enter a name!")
+        if first_name == "":
+            self.error_label.configure(text="Please enter a first name!")
             return
             
         new_player: Optional[int] = self.app.add_player(
-            name=name,
+            first_name=first_name,
+            last_name=last_name or None,
             grade=class_to_grade(self.class_entry.get()),
             height=HEIGHTS[self.height_entry.get()],
             position=self.position_entry.get()
@@ -340,7 +364,7 @@ class TonightRow(customtkinter.CTkFrame):
                 border_color=SELECTED_COLOR if selected else "black"
             )
         
-        self.name_label.set_name("(empty)" if player is None else player.name)
+        self.name_label.set_name("(empty)" if player is None else player.full_name)
         
         position: str = "" if player is None else player.position or NO_POSITION
         if position != self.position_label.cget("text"):
@@ -577,8 +601,8 @@ class GameSetupPage(customtkinter.CTkFrame):
             
     def refresh_starting(self) -> None:
         """Update the starting five and bench rows to match the current game."""
-        bench: list["Player"] = sorted(self.game.bench, key=lambda player: player.name.lower())
-        filled: int = sum(player is not None for player in self.game.starters.values())
+        bench: list["Player"] = sorted(self.game.bench, key=lambda player: player.full_name.lower())
+        filled: int = self.game.starter_count
         
         self.starting_title.configure(text=f"STARTING FIVE  {filled}/{len(POSITIONS)}")
         
@@ -598,16 +622,16 @@ class GameSetupPage(customtkinter.CTkFrame):
             elif bench_row.winfo_manager():
                 bench_row.grid_forget()    # hidden, kept for the next time it's needed
         
-        ready = all(player is not None for player in self.game.starters.values())
-        
         self.start_button.grid(row=first_bench_row + len(bench), column=0, sticky="w", padx=15, pady=15)
         
         if self.game.started:
             self.start_button.configure(fg_color="grey", text="Started!", state="disabled")
-        elif ready:
+        elif filled == len(POSITIONS):
             self.start_button.configure(fg_color="green", text="Start!", state="normal")
+        elif self.game.can_start:
+            self.start_button.configure(fg_color=SHORT_HANDED_COLOR, text=f"Start {filled}v{len(POSITIONS)}!", state="normal")
         else: self.start_button.configure (
-                                    text="Pick 5 starters!",
+                                    text=PICK_STARTERS_TEXT,
                                     state="disabled",
                                     fg_color="grey",
                                     )
@@ -658,7 +682,7 @@ class GameSetupPage(customtkinter.CTkFrame):
         
         name: NameLabel = NameLabel(
             card,
-            name=player.name,
+            name=player.full_name,
             font=self.app.player_name_font
         )
         name.grid(row=0, column=0, padx=(15, 5), pady=10, sticky="ew")
@@ -716,7 +740,7 @@ class GameSetupPage(customtkinter.CTkFrame):
     def remove_player_handler(self, player: "Player", card: customtkinter.CTkFrame) -> None:
         if not messagebox.askyesno(
             "Remove player",
-            f"Remove {player.name} from the roster?",
+            f"Remove {player.full_name} from the roster?",
             parent=self
         ):
             return
@@ -724,7 +748,7 @@ class GameSetupPage(customtkinter.CTkFrame):
         if not self.app.remove_player_from_roster(player.player_id):
             messagebox.showerror(
                 "Remove player",
-                f"{player.name} couldn't be removed. Players with saved game stats can't be deleted.",
+                f"{player.full_name} couldn't be removed. Players with saved game stats can't be deleted.",
                 parent=self
             )
             return
@@ -738,7 +762,7 @@ class GameSetupPage(customtkinter.CTkFrame):
             if len(self.game.playing) >= 15:
                 messagebox.showerror(
                     "Playing cap",
-                    f"Unable to add {player.name}, tonight's roster is full!",
+                    f"Unable to add {player.full_name}, tonight's roster is full!",
                     parent=self
                 )
                 self.playing_checkboxes[player.player_id].deselect()
@@ -817,7 +841,7 @@ class GameSetupPage(customtkinter.CTkFrame):
         self.bench_rows: list[TonightRow] = []    # filled in by refresh_starting()
         self.start_button: customtkinter.CTkButton = customtkinter.CTkButton(
                             self.starting_five_frame,
-                            text="Pick 5 starters!",
+                            text=PICK_STARTERS_TEXT,
                             state="disabled",
                             fg_color="grey",
                             font=self.app.player_other_font,
@@ -846,13 +870,32 @@ class GameSetupPage(customtkinter.CTkFrame):
         self.show_jersey_errors = True
         self.refresh_starting()    # also clears the error from the last try
         
-        if any(player is None for player in self.game.starters.values()):
-            self.show_error(self.error_label, "Starting 5 is not finalized, can't start!")
+        if not self.game.can_start:
+            self.show_error(self.error_label, f"Need at least {MIN_STARTERS} starters, can't start!")
         elif all(jersey_error_color(player) is None for player in self.game.playing):
+            if self.game.starter_count < len(POSITIONS) and not self.confirm_short_handed():
+                return
             if self.app.begin_game():
                 self.refresh_starting()
             else:
                 self.show_error(self.error_label, "Game couldn't be started, please try again.")
+
+    def confirm_short_handed(self) -> bool:
+        """Warn that a starting slot is empty. Returns True if they want to start anyway."""
+        filled: int = self.game.starter_count
+        empty: str = ", ".join(slot for slot, player in self.game.starters.items() if player is None)
+        message: str = f"You only have {filled} starters (no {empty}), so you'll be playing {filled}v{len(POSITIONS)}."
+        bench_count: int = len(self.game.bench)
+        if bench_count > 0:    # probably forgot to fill the slot
+            message += f"\n\nYou still have {bench_count} on the bench who could start."
+
+        return messagebox.askyesno(
+            "Starting short-handed",
+            f"{message}\n\nStart anyway?",
+            icon="warning",
+            default="no",
+            parent=self
+        )
 
     def refresh(self) -> None:
         # anyone already playing tonight keeps the same Player object, so their slot and jersey stick
