@@ -21,6 +21,21 @@ NO_POSITION: str = "--"             # shown for players saved before position ex
 STAT_COLS: dict[int, int] = {1: 60, 2: 60, 3: 60}    # on court P, R, A columns: min width in px
 SUB_COLS: dict[int, int] = {1: 80, 2: 80}            # sub window number and position columns: min width in px
 
+ACTION_DICT: dict[str, dict[str, int]] = {
+    "made_2": {"points": 2, "fg2m": 1, "fg2a": 1},
+    "missed_2": {"fg2a": 1},
+    "made_3": {"points": 3, "fg3m": 1, "fg3a": 1},
+    "missed_3": {"fg3a": 1},
+    "made_ft": {"points": 1, "ftm" : 1, "fta": 1},
+    "missed_ft": {"fta": 1},
+    "assist": {"assists": 1},
+    "rebound": {"rebounds": 1},
+    "steal": {"steals": 1},
+    "block": {"blocks": 1},
+    "turnover": {"turnovers": 1},
+    "foul": {"fouls": 1}
+}
+
 
 def configure_row_columns(frame: customtkinter.CTkFrame, cols: dict[int, int]) -> None:
     """Give a header and its rows the same column widths so they line up."""
@@ -58,8 +73,16 @@ class CourtRow(customtkinter.CTkFrame):
             border_width=4 if selected else 2,
             border_color=SELECTED_COLOR if selected else "black"
         )
-        # TODO set points_label, rebounds_label and assists_label from the player's stats, they always say 0 for now
-
+        stats = player.stats if player is not None else {}
+        self.points_label.configure(
+            text=stats.get("points", 0)
+        )
+        self.rebounds_label.configure(
+            text=stats.get("rebounds", 0)
+        )
+        self.assists_label.configure(
+            text=stats.get("assists", 0)
+        )
     def on_click(self, event) -> None:
         self.page.on_court_click(self.slot)
 
@@ -183,7 +206,7 @@ class LiveGamePage(customtkinter.CTkFrame):
 
         self.end_game: customtkinter.CTkButton = customtkinter.CTkButton(
             topbar,
-            text="Back",
+            text="END GAME",
             width=80,
             font=self.app.player_other_font,
             command=...    # stop game handler
@@ -235,12 +258,12 @@ class LiveGamePage(customtkinter.CTkFrame):
         header: customtkinter.CTkFrame = customtkinter.CTkFrame(on_court_frame, border_width=4, border_color="black")
         header.grid(row=1, column=0, columnspan=2, sticky="ew", padx=15, pady=(0, 8))
         configure_row_columns(header, STAT_COLS)
-        for col, text in enumerate(("PLAYER", "P", "R", "A")):
+        for col, text in enumerate(("PLAYER", "PTS", "REB", "AST")):
             customtkinter.CTkLabel(
                 header,
                 text=text,
                 font=self.app.player_name_font
-            ).grid(row=0, column=col, padx=(15, 5) if col == 0 else 5, pady=10, sticky="w" if col == 0 else "")
+            ).grid(row=0, column=col, padx=(15, 15) if col == 0 else (5, 10), pady=10, sticky="w" if col == 0 else "")
         
         self.court_rows: dict[str, CourtRow] = {}
         for i, slot in enumerate(POSITIONS):
@@ -271,6 +294,7 @@ class LiveGamePage(customtkinter.CTkFrame):
         self.missed_3_button: customtkinter.CTkButton = self.create_action_button(dashboard, "3PT Missed", "missed_3", row=2, column=1)
         
         self.create_dashboard_header(dashboard, text="FT", row=3)
+
         self.made_ft_button: customtkinter.CTkButton = self.create_action_button(dashboard, "FT Made", "made_ft", row=4, column=0)
         self.missed_ft_button: customtkinter.CTkButton = self.create_action_button(dashboard, "FT Missed", "missed_ft", row=4, column=1)
         
@@ -359,24 +383,33 @@ class LiveGamePage(customtkinter.CTkFrame):
         """Both a player and an action were picked, in either order."""
         self.selected_slot = None
         self.selected_action = None
-        self.record_action(player, action, 1)
-        self.game.actions.append((player, action))
+        if self.record_action(player, action, 1):
+            self.game.actions.append((player, action))
         self.refresh_on_court()
         self.refresh_actions()
         
     def undo_last_action(self) -> None:
         """Take back the newest action. Can be clicked again to keep going back."""
         player, action = self.game.actions[-1]
-        self.record_action(player, action, -1)
-        self.game.actions.pop()
+        if self.record_action(player, action, -1):
+            self.game.actions.pop()
         self.refresh_on_court()
         self.refresh_actions()
         
     def record_action(self, player: "Player", action: str, sign: int) -> None:
         """TODO save the stat. action is a key of action_buttons, like "made_2" or "foul".
-        
+    
         sign is 1 to record it or -1 to undo it, so multiply every amount by it (points: 3 * sign).
         """
+        action_dict = ACTION_DICT[action]
+        
+        if not self.app.record_stat(
+                player=player,
+                stats={stat: amt * sign for stat, amt in ACTION_DICT[action].items()}
+            ): return False
+        else:
+            self.game.our_score += (action_dict.get("points", 0) * sign)
+            return True
         
     def open_sub_window(self) -> None:
         if self.sub_window is not None and self.sub_window.winfo_exists():    # double click, already open

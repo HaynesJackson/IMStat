@@ -18,6 +18,20 @@ class Player():
         self.position: Optional[str] = position    # what they usually play, None = not set. NOT the slot they start in
         self.jersey: str = ""                      # tonight's number, isn't saved with the player
         self.is_starter: bool = False
+        self.stats: dict[str, int] = {"points": 0, 
+                                      "rebounds": 0, 
+                                      "assists": 0, 
+                                      "steals": 0, 
+                                      "blocks": 0, 
+                                      "turnovers":0,
+                                      "fouls": 0, 
+                                      "minutes": 0,
+                                      "fg2m": 0, 
+                                      "fg2a": 0, 
+                                      "fg3m": 0, 
+                                      "fg3a": 0, 
+                                      "ftm": 0, 
+                                      "fta": 0}
 
     @property
     def full_name(self) -> str:

@@ -79,7 +79,20 @@ class App(customtkinter.CTk):
             self.start_debug_game()
         else:
             self.show_page("welcomepage")
-
+            
+    def record_stat(self, player: Player, stats: dict[str, int]) -> bool:
+        if not self.current_game.game_id == -1: 
+            try:
+                if not db.record_stat(self.current_game.game_id, player_id=player.player_id, stats=stats):
+                    return False        
+            except sqlite3.Error as e:
+                print(f"couldn't record stat: {e}")    
+                return False
+            
+        for stat, amount in stats.items():
+            player.stats[stat] += amount
+        return True
+    
     def start_debug_game(self) -> None:
         """TEMP: fake game with a full starting five. Nothing is saved to the database."""
         game: Game = Game(

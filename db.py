@@ -251,18 +251,20 @@ def get_game_players(game_id: int) -> list[dict[str, Any]]:
 VALID_STATS: set[str] = {"points", "rebounds", "assists", "steals", "blocks", "turnovers", "fouls", "minutes",
                          "fg2m", "fg2a", "fg3m", "fg3a", "ftm", "fta"}
 
-def record_stat(game_id: int, player_id: int, stat: str, amount: int) -> bool:
-    if stat not in VALID_STATS:
-        raise ValueError(f"unknown stat: {stat}")
-    
+def record_stat(game_id: int, player_id: int, stats: dict[str, int]) -> bool:
     conn: sqlite3.Connection = get_connection()
-    with conn:
-        cur: sqlite3.Cursor = conn.execute(
-            f"UPDATE player_stats SET {stat} = MAX({stat} + ?, 0) WHERE game_id = ? AND player_id = ?",
-            (amount, game_id, player_id)
-        )
+    try: 
+        with conn:
+            for stat, amount in stats.items():
+                if stat not in VALID_STATS:
+                    raise ValueError(f"unknown stat: {stat}")
+                cur: sqlite3.Cursor = conn.execute(
+                    f"UPDATE player_stats SET {stat} = MAX({stat} + ?, 0) WHERE game_id = ? AND player_id = ?",
+                    (amount, game_id, player_id)
+                )
 
-    conn.close()
+    finally: 
+        conn.close()
     return cur.rowcount == 1
 
 def get_box_score(game_id: int) -> list[dict[str, Any]]:
