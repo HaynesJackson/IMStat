@@ -19,6 +19,7 @@ PROJ_DIR: Path = Path(__file__).resolve().parent.parent
 ASSETS_DIR: Path = PROJ_DIR / "assets"
 NO_POSITION: str = "--"             # shown for players saved before position existed
 STAT_COLS: dict[int, int] = {1: 60, 2: 60, 3: 60}    # on court P, R, A columns: min width in px
+BOX_COLS: dict[int, int] = {1: 45, 2: 45, 3: 45, 4: 45, 5: 45, 6: 62, 7: 62, 8: 62}    # box score stat columns: min width in px
 SUB_COLS: dict[int, int] = {1: 80, 2: 80}            # sub window number and position columns: min width in px
 
 ACTION_DICT: dict[str, dict[str, int]] = {
@@ -86,6 +87,53 @@ class CourtRow(customtkinter.CTkFrame):
     def on_click(self, event) -> None:
         self.page.on_court_click(self.slot)
 
+
+class BoxScoreRow(customtkinter.CTkFrame):
+    """One player's line in the box score."""
+    def __init__(self, parent: customtkinter.CTkFrame, app: "App", player: "Player") -> None:
+        super().__init__(parent, border_width=2, border_color="black")
+        self.app: "App" = app
+        self.player: "Player" = player
+        configure_row_columns(self, BOX_COLS)
+        
+        NameLabel(
+            self,
+            name=f"{player.short_name} #{player.jersey.strip()}",
+            font=app.player_other_font
+        ).grid(row=0, column=0, padx=(15, 5), pady=6, sticky="ew")
+        
+        # refresh() fills these in
+        self.points_label: customtkinter.CTkLabel = self.create_stat_label("0", column=1)
+        self.rebounds_label: customtkinter.CTkLabel = self.create_stat_label("0", column=2)
+        self.assists_label: customtkinter.CTkLabel = self.create_stat_label("0", column=3)
+        self.blocks_label: customtkinter.CTkLabel = self.create_stat_label("0", column=4)
+        self.steals_label: customtkinter.CTkLabel = self.create_stat_label("0", column=5)
+        self.fg_label: customtkinter.CTkLabel = self.create_stat_label("0/0", column=6)
+        self.fg3_label: customtkinter.CTkLabel = self.create_stat_label("0/0", column=7)
+        self.ft_label: customtkinter.CTkLabel = self.create_stat_label("0/0", column=8)
+        
+        self.stat_labels: dict[str, customtkinter.CTkLabel] = {
+            "points": self.points_label,
+            "rebounds": self.rebounds_label,
+            "assists": self.assists_label,
+            "blocks": self.blocks_label,
+            "steals": self.steals_label
+        }
+        
+    def create_stat_label(self, text: str, column: int) -> customtkinter.CTkLabel:
+        label: customtkinter.CTkLabel = customtkinter.CTkLabel(self, text=text, width=0, font=self.app.player_other_font)
+        label.grid(row=0, column=column, pady=6)
+        return label
+    
+    def refresh(self):
+        stats = self.player.stats
+        
+        for stat, label in self.stat_labels.items():
+            label.configure(text=stats[stat])
+        
+        self.fg_label.configure(text=f"{stats['fg2m'] + stats['fg3m']}/{stats['fg2a'] + stats['fg3a']}")
+        self.fg3_label.configure(text=f"{stats['fg3m']}/{stats['fg3a']}")
+        self.ft_label.configure(text=f"{stats['ftm']}/{stats['fta']}")
 
 class SubRow(customtkinter.CTkFrame):
     """One bench player in the sub window."""
@@ -231,12 +279,101 @@ class LiveGamePage(customtkinter.CTkFrame):
             game_section.columnconfigure((0, 1), weight=1, uniform="split")
             game_section.rowconfigure(0, weight=1)
             
-            self.create_on_court_section(master=game_section)
-            self.create_dashboard_section(master=game_section)
+            # each side splits its height on its own
+            left_side: customtkinter.CTkFrame = customtkinter.CTkFrame(game_section, fg_color="transparent")
+            left_side.grid(row=0, column=0, sticky="nsew")
+            left_side.columnconfigure(0, weight=1)
+            left_side.rowconfigure((0, 1), weight=1, uniform="split")
+            
+            right_side: customtkinter.CTkFrame = customtkinter.CTkFrame(game_section, fg_color="transparent")
+            right_side.grid(row=0, column=1, sticky="nsew")
+            right_side.columnconfigure(0, weight=1)
+            # uniform keeps the split at exactly 2:1, so an outlined action button can't push things around
+            right_side.rowconfigure(0, weight=2, uniform="split")
+            right_side.rowconfigure(1, weight=1, uniform="split")
+            
+            self.create_on_court_section(master=left_side)
+            self.create_box_score(master=left_side)
+            self.create_dashboard_section(master=right_side)
+            self.create_opponent_scoring(master=right_side)
+            
+    def create_box_score(self, master: customtkinter.CTkFrame) -> None:
+        box_score_frame: customtkinter.CTkFrame = customtkinter.CTkFrame(master, fg_color="black")
+        box_score_frame.grid(row=1, column=0, sticky="nsew", padx=(40, 20), pady=(10, 40))
+        box_score_frame.columnconfigure(0, weight=1)
+        box_score_frame.rowconfigure(2, weight=1)    # the player list
+        
+        customtkinter.CTkLabel(
+            box_score_frame,
+            text="BOX SCORE",
+            font=self.app.title_font
+        ).grid(row=0, column=0, sticky="w", padx=15, pady=15)
+        
+        header: customtkinter.CTkFrame = customtkinter.CTkFrame(box_score_frame, border_width=4, border_color="black")
+        header.grid(row=1, column=0, sticky="ew", padx=(15, 31), pady=(0, 8))    # extra on the right for the scrollbar
+        configure_row_columns(header, BOX_COLS)
+        for col, text in enumerate(("PLAYER", "PTS", "REB", "AST", "BLK", "STL", "FG", "3PT", "FT")):
+            customtkinter.CTkLabel(
+                header,
+                text=text,
+                width=0,
+                font=self.app.player_other_font
+            ).grid(row=0, column=col, padx=(15, 5) if col == 0 else 0, pady=8, sticky="w" if col == 0 else "")
+        
+        self.box_score_list: customtkinter.CTkScrollableFrame = customtkinter.CTkScrollableFrame(
+            box_score_frame,
+            fg_color="black",
+            corner_radius=0
+        )
+        self.box_score_list.grid(row=2, column=0, sticky="nsew", padx=(15, 15), pady=(0, 15))
+        self.box_score_list.grid_columnconfigure(0, weight=1)
+        self.box_score_list.bind_all("<MouseWheel>", self.on_box_score_wheel, add="+")
+        self.box_rows: dict[int, BoxScoreRow] = {}    # player_id -> their row, filled by build_box_score()
+        
+    def on_box_score_wheel(self, event) -> None:
+        canvas = self.box_score_list._parent_canvas
+        # only scroll when the mouse is over the list, and there's more to see
+        if str(event.widget).startswith(str(canvas)) and canvas.yview() != (0.0, 1.0):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        
+    def build_box_score(self) -> None:
+        """Make a row for everyone playing tonight, starters and bench."""
+        for row in self.box_rows.values():
+            row.destroy()
+        self.box_rows = {}
+        
+        for i, player in enumerate(self.game.playing):
+            box_row: BoxScoreRow = BoxScoreRow(self.box_score_list, self.app, player)
+            box_row.grid(row=i, column=0, sticky="ew", pady=(0, 6))
+            self.box_rows[player.player_id] = box_row
+            
+    def create_opponent_scoring(self, master: customtkinter.CTkFrame) -> None:
+        opponent_scoring_frame: customtkinter.CTkFrame = customtkinter.CTkFrame(
+            master=master,
+            fg_color="black"
+        )
+        opponent_scoring_frame.grid(row=1, column=0, sticky="nsew", padx=(20, 40), pady=(10, 40))
+        opponent_scoring_frame.columnconfigure((0, 1, 2), weight=1, uniform="points")
+        opponent_scoring_frame.rowconfigure(1, weight=1)
+        
+        customtkinter.CTkLabel(
+            opponent_scoring_frame,
+            text="AWAY",
+            font=self.app.title_font
+        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=15, pady=15)
+        
+        self.opp_1_button: customtkinter.CTkButton = self.create_opponent_button(opponent_scoring_frame, "+1", column=0, points=1)
+        self.opp_2_button: customtkinter.CTkButton = self.create_opponent_button(opponent_scoring_frame, "+2", column=1, points=2)
+        self.opp_3_button: customtkinter.CTkButton = self.create_opponent_button(opponent_scoring_frame, "+3", column=2, points=3)
+        
+    def create_opponent_button(self, master: customtkinter.CTkFrame, text: str, column: int, points: int) -> customtkinter.CTkButton:
+        button: customtkinter.CTkButton = customtkinter.CTkButton(master, text=text, width=80, font=self.app.value_font, command=lambda: self.on_opp_click(points))
+        button.grid(row=1, column=column, padx=6, pady=(0, 12), sticky="nsew")
+        return button
             
     def create_on_court_section(self, master: customtkinter.CTkFrame) -> None:
         on_court_frame: customtkinter.CTkFrame = customtkinter.CTkFrame(master, fg_color="black")
-        on_court_frame.grid(row=0, column=0, sticky="nsew", padx=(40, 20), pady=40)
+        on_court_frame.grid(row=0, column=0, sticky="nsew", padx=(40, 20), pady=(40, 10))
         on_court_frame.columnconfigure(0, weight=1)
         
         customtkinter.CTkLabel(
@@ -273,7 +410,7 @@ class LiveGamePage(customtkinter.CTkFrame):
         
     def create_dashboard_section(self, master: customtkinter.CTkFrame) -> None:
         dashboard: customtkinter.CTkFrame = customtkinter.CTkFrame(master, fg_color="black")
-        dashboard.grid(row=0, column=1, sticky="nsew", padx=(20, 40), pady=40)
+        dashboard.grid(row=0, column=0, sticky="nsew", padx=(20, 40), pady=(40, 10))
         dashboard.columnconfigure((0, 1), weight=1, uniform="actions")
         dashboard.rowconfigure((1, 2, 4, 5, 6, 7), weight=1, uniform="actions")    # every row but the headers
         
@@ -351,6 +488,10 @@ class LiveGamePage(customtkinter.CTkFrame):
         
         self.undo_button.configure(state="normal" if self.game.actions else "disabled")
         
+    def refresh_box_score(self) -> None:
+        for row in self.box_rows.values():
+            row.refresh()
+        
     def on_court_click(self, slot: str) -> None:
         """Finish the waiting action with this player, or select this spot if there isn't one.
         
@@ -387,17 +528,27 @@ class LiveGamePage(customtkinter.CTkFrame):
             self.game.actions.append((player, action))
         self.refresh_on_court()
         self.refresh_actions()
+        self.refresh_box_score()
+        
+    def on_opp_click(self, points: int) -> None:
+        self.record_opp_score(points)
+        self.game.actions.append((None, points))
+        self.refresh_actions()
         
     def undo_last_action(self) -> None:
         """Take back the newest action. Can be clicked again to keep going back."""
         player, action = self.game.actions[-1]
-        if self.record_action(player, action, -1):
+        if player is None:
+            self.record_opp_score(-action)
+            self.game.actions.pop()
+        elif self.record_action(player, action, -1):
             self.game.actions.pop()
         self.refresh_on_court()
         self.refresh_actions()
+        self.refresh_box_score()
         
-    def record_action(self, player: "Player", action: str, sign: int) -> None:
-        """TODO save the stat. action is a key of action_buttons, like "made_2" or "foul".
+    def record_action(self, player: "Player", action: str, sign: int) -> bool:
+        """Save the stat and update our score. action is a key of action_buttons, like "made_2" or "foul".
     
         sign is 1 to record it or -1 to undo it, so multiply every amount by it (points: 3 * sign).
         """
@@ -409,7 +560,12 @@ class LiveGamePage(customtkinter.CTkFrame):
             ): return False
         else:
             self.game.our_score += (action_dict.get("points", 0) * sign)
+            self.app.update_score()
             return True
+    
+    def record_opp_score(self, points):
+        self.game.opp_score = max(self.game.opp_score + points, 0)
+        self.app.update_score()
         
     def open_sub_window(self) -> None:
         if self.sub_window is not None and self.sub_window.winfo_exists():    # double click, already open
@@ -431,8 +587,10 @@ class LiveGamePage(customtkinter.CTkFrame):
     def on_show(self) -> None:
         self.selected_slot = None    # don't carry a selection over from another game
         self.selected_action = None
+        self.build_box_score()
         self.refresh_on_court()
         self.refresh_actions()
+        self.refresh_box_score()
         if self._tick_id is None:    # don't start a second loop
             self.scoreboard_tick()
 
@@ -458,16 +616,25 @@ class LiveGamePage(customtkinter.CTkFrame):
             fg_color="grey"
         )
         scoreboard.grid(row=0, column=0, padx=0, pady=0, sticky="ew")
-        scoreboard.columnconfigure((0, 1, 2, 3, 4), weight=1, uniform="cols")
+        scoreboard.columnconfigure((0, 1, 2, 3, 4, 5, 6), weight=1, uniform="cols")
+        
+        self.home_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
+            master=scoreboard,
+            text="HOME",
+            fg_color="black",
+            text_color="white",
+            font=self.app.scoreboard_letter_font
+        )
+        self.home_label.grid(row=0, column=0, padx=(10, 5), pady=0, sticky="e")
         
         self.our_score_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
             master=scoreboard,
             text="00",
             fg_color="black",
             text_color="orange",
-            font=self.app.scoreboard_font
+            font=self.app.scoreboard_number_font
         )
-        self.our_score_label.grid(row=0, column=0, padx=5, pady=0)
+        self.our_score_label.grid(row=0, column=1, padx=(5, 5), pady=0, sticky="w")
         
         self.play_button: customtkinter.CTkButton = customtkinter.CTkButton(
             master=scoreboard,
@@ -478,24 +645,15 @@ class LiveGamePage(customtkinter.CTkFrame):
             border_width=2,
             command=lambda: self.game.start_clock()
         )
-        self.play_button.grid(row=0, column=1, padx=5, pady=0)     
+        self.play_button.grid(row=0, column=2, padx=5, pady=0)     
            
         self.clock_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
             master=scoreboard,
             text="00:00",
-            font=self.app.scoreboard_font,
+            font=self.app.scoreboard_number_font,
             fg_color="black" # will need to be changed, styling is bad lol
         )
-        self.clock_label.grid(row=0, column=2, padx=10, pady=0)
-        
-        self.opp_score_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
-            master=scoreboard,
-            text="00",
-            fg_color="black",
-            text_color="orange",
-            font=self.app.scoreboard_font
-        )
-        self.opp_score_label.grid(row=0, column=4, padx=5, pady=0)
+        self.clock_label.grid(row=0, column=3, padx=10, pady=0)
         
         self.pause_button: customtkinter.CTkButton = customtkinter.CTkButton(
             master=scoreboard,
@@ -506,7 +664,27 @@ class LiveGamePage(customtkinter.CTkFrame):
             border_width=2,
             command=lambda: self.game.stop_clock()
         )
-        self.pause_button.grid(row=0, column=3, padx=5, pady=0)
+        self.pause_button.grid(row=0, column=4, padx=5, pady=0)
+        
+        self.opp_score_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
+            master=scoreboard,
+            text="00",
+            fg_color="black",
+            text_color="orange",
+            font=self.app.scoreboard_number_font
+        )
+        self.opp_score_label.grid(row=0, column=5, padx=(5, 5), pady=0, sticky="e")
+        
+        self.away_label: customtkinter.CTkLabel = customtkinter.CTkLabel(
+            master=scoreboard,
+            text="AWAY",
+            fg_color="black",
+            text_color="white",
+            font=self.app.scoreboard_letter_font
+        )
+        self.away_label.grid(row=0, column=6, padx=(5, 10), pady=0, sticky="w")
+        
+        
         
         
         

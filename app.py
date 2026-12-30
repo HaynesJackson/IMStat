@@ -32,8 +32,10 @@ class App(customtkinter.CTk):
         
         # fonts
         customtkinter.FontManager.load_font(str(ASSETS_DIR / "DSEG7Classic-Bold.ttf"))
+        customtkinter.FontManager.load_font(str(ASSETS_DIR / "DSEG14Classic-Bold.ttf"))
         
-        self.scoreboard_font = customtkinter.CTkFont(family="DSEG7 Classic", size=48)
+        self.scoreboard_number_font = customtkinter.CTkFont(family="DSEG7 Classic", size=48)
+        self.scoreboard_letter_font = customtkinter.CTkFont(family="DSEG14 Classic", size=40)
         self.title_font: customtkinter.CTkFont = customtkinter.CTkFont(
             size=26,
             weight="bold"
@@ -249,6 +251,20 @@ class App(customtkinter.CTk):
     def back_to_welcome(self) -> None:
         self.discard_unstarted_game()
         self.show_page("welcomepage")
+    
+    def update_score(self) -> bool:
+        if self.current_game.game_id == -1:
+            return True
+        try:
+            if not db.update_scores(game_id=self.current_game.game_id, 
+                                    our_score=self.current_game.our_score,
+                                    opp_score=self.current_game.opp_score
+                                    ):
+                return False
+        except sqlite3.Error as e:
+            print(f"couldn't record scores: {e}")    
+            return False
+        return True
     
     def remove_player_from_roster(self, player_id: int) -> bool:
         """Returns True if the player was removed, False if not (e.g. they have saved game stats)."""

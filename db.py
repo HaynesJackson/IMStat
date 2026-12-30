@@ -217,6 +217,18 @@ def add_player_to_game(
     conn.close()
     return cur.lastrowid
 
+def update_scores(game_id: int, opp_score: int, our_score: int) -> bool:
+    conn: sqlite3.Connection = get_connection()
+    try:
+        with conn:
+            cur: sqlite3.Cursor = conn.execute(
+                "UPDATE games SET opp_score = ?, our_score = ? WHERE game_id = ?",
+                (opp_score, our_score, game_id)
+            )
+    finally: 
+        conn.close()
+    return cur.rowcount == 1
+
 def add_players_to_game(game_id: int, players: list[tuple[int, str, bool, Optional[str]]]) -> None:
     """Save everyone at once, if one fails then none are saved. Each player is (player_id, jersey_num, is_starter, position)."""
     conn: sqlite3.Connection = get_connection()
@@ -231,7 +243,7 @@ def add_players_to_game(game_id: int, players: list[tuple[int, str, bool, Option
             )
     finally:
         conn.close()
-
+        
 def get_game_players(game_id: int) -> list[dict[str, Any]]:
     conn: sqlite3.Connection = get_connection()
     with conn:

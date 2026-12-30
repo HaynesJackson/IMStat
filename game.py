@@ -23,7 +23,7 @@ class Game():
         self.playing: list[Player] = []    # everyone playing tonight, starters and bench
         self.starters: dict[str, Optional[Player]] = {pos: None for pos in POSITIONS}   # slot -> player, None = empty
         self.on_court: dict[str, Optional[Player]] = {pos: None for pos in POSITIONS}   # same as starters, but changes with subs
-        self.actions: list[tuple[Player, str]] = []    # every action recorded so far, newest last, for undo
+        self.actions: list[tuple[Optional[Player], str | int]] = []    # every action recorded so far, newest last, for undo. (None, points) = opponent scored
         self.started: bool = False         # True once the players are saved and the game has begun
         self.clock_running = False
         self.clock_started_at = 0.0
